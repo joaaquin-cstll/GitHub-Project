@@ -1,0 +1,12 @@
+{
+    "Login": "Iniciar sesión",
+    "Logout": "Cerrar sesión",
+    "Email Address": "Correo electrónico",
+    "Password": "Contraseña",
+    "Remember Me": "Recordarme",
+    "Dashboard": "Área de usuario",
+    "You are logged in!": "Has iniciado sesión correctamente.",
+    "Forgot Your Password?": "¿Olvidaste tu contraseña?",
+    "Confirm Password": "Confirmar contraseña",
+    "Please confirm your password before continuing.": "Por favor, confirma tu contraseña antes de continuar."
+}

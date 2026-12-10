@@ -1,0 +1,278 @@
+================================================================================
+GUÍA PASO A PASO - PROYECTO LARAVEL: MINIBIBLIOTECA (FASE 1)
+================================================================================
+
+Ruta del proyecto: /var/www/html/laraveles/biblioteca
+URL pública en Apache: https://joaquindwes.hopto.org/laraveles/biblioteca/public
+
+Nota de seguridad: Por seguridad (este archivo está fuera de laraveles dentro
+del DocumentRoot de Apache), en esta guía se usan marcadores de posición para
+las contraseñas. Las contraseñas reales configuradas en este servidor están
+únicamente en /var/www/html/laraveles/biblioteca/.env.
+
+--------------------------------------------------------------------------------
+1. CREACIÓN DEL PROYECTO Y BASE DE DATOS MYSQL
+--------------------------------------------------------------------------------
+
+1.1. Crear el proyecto Laravel dentro de /var/www/html/laraveles:
+    cd /var/www/html/laraveles
+    composer create-project laravel/laravel biblioteca
+    cd /var/www/html/laraveles/biblioteca
+
+    (Se eliminó database/database.sqlite ya que se usa MySQL.)
+
+1.2. Crear la base de datos `biblioteca` y su usuario MySQL dedicado:
+    sudo mysql --defaults-file=/etc/mysql/debian.cnf
+
+    SQL ejecutado:
+    CREATE DATABASE IF NOT EXISTS biblioteca
+      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE USER IF NOT EXISTS 'bibliotecaUser'@'localhost'
+      IDENTIFIED BY '<CONTRASEÑA_BD>';
+    CREATE USER IF NOT EXISTS 'bibliotecaUser'@'127.0.0.1'
+      IDENTIFIED BY '<CONTRASEÑA_BD>';
+    GRANT ALL PRIVILEGES ON biblioteca.* TO 'bibliotecaUser'@'localhost';
+    GRANT ALL PRIVILEGES ON biblioteca.* TO 'bibliotecaUser'@'127.0.0.1';
+    FLUSH PRIVILEGES;
+
+1.3. Configurar .env y .env.example:
+    En .env:
+      APP_NAME="Minibiblioteca"
+      APP_ENV=local
+      APP_DEBUG=true
+      APP_URL=http://localhost
+
+      APP_LOCALE=es
+      APP_FALLBACK_LOCALE=es
+      APP_FAKER_LOCALE=es_ES
+
+      DB_CONNECTION=mysql
+      DB_HOST=127.0.0.1
+      DB_PORT=3306
+      DB_DATABASE=biblioteca
+      DB_USERNAME=bibliotecaUser
+      DB_PASSWORD=<CONTRASEÑA_BD>
+
+      ADMIN_NAME="Administrador"
+      ADMIN_EMAIL="admin@biblioteca.local"
+      ADMIN_PASSWORD="<CONTRASEÑA_ADMIN>"
+
+    Nota sobre APP_URL: se dejó en http://localhost porque Apache sirve el
+    proyecto en un subdirectorio (/laraveles/biblioteca/public) y Laravel
+    resuelve automáticamente las URLs a partir de la petición HTTP; además,
+    así funcionan correctamente los tests de PHPUnit sin prefijos de ruta.
+
+    En .env.example se añadieron las mismas claves de configuración dejando
+    vacías las contraseñas (DB_PASSWORD= y ADMIN_PASSWORD=).
+
+--------------------------------------------------------------------------------
+2. INSTALACIÓN DE LARAVEL/UI Y AUTENTICACIÓN CON BOOTSTRAP
+--------------------------------------------------------------------------------
+
+2.1. Instalar laravel/ui y generar el scaffolding de autenticación:
+    composer require laravel/ui
+    php artisan ui bootstrap --auth --no-interaction
+
+    Nota: Como este servidor no tiene Node.js/npm instalado, en el layout
+    resources/views/layouts/app.blade.php se sustituyó @vite(...) por
+    Bootstrap 5.3.3 vía CDN (CSS y JS bundle), igual que en userManagement.
+
+2.2. Idioma en español para vistas y errores de autenticación:
+    - Se creó lang/es.json con las traducciones de Login, Logout,
+      Email Address, Password, Remember Me, Dashboard, etc.
+    - Se creó lang/es/auth.php con los mensajes en español para failed,
+      password y throttle.
+
+--------------------------------------------------------------------------------
+3. USUARIOS, ROLES Y SEEDER DEL ADMINISTRADOR
+--------------------------------------------------------------------------------
+
+3.1. Migración de users:
+    En database/migrations/0001_01_01_000000_create_users_table.php se añadió:
+      $table->string('role', 20)->default('lector');
+
+3.2. Modelo app/Models/User.php:
+    Se añadió 'role' al atributo #[Fillable]:
+      #[Fillable(['name', 'email', 'password', 'role'])]
+
+3.3. Configuración y Seeder del administrador:
+    - Se creó config/admin.php leyendo ADMIN_NAME, ADMIN_EMAIL y ADMIN_PASSWORD
+      desde .env.
+    - Se generó el seeder:
+        php artisan make:seeder AdminUserSeeder
+    - En database/seeders/AdminUserSeeder.php se lee la configuración de
+      config('admin.*') (con respaldo env()) y se ejecuta User::updateOrCreate
+      por email asignando role = 'admin' (el cast 'password' => 'hashed' de
+      User cifra la contraseña automáticamente).
+    - En database/seeders/DatabaseSeeder.php se eliminó el usuario de prueba
+      por defecto y se llamó a:
+        $this->call(AdminUserSeeder::class);
+
+3.4. Redirección tras el login:
+    En app/Http/Controllers/Auth/LoginController.php:
+      - protected $redirectTo = '/admin';
+      - Método authenticated(Request $request, $user): si $user->role === 'admin',
+        redirige a route('admin.index'); en otro caso, a route('home').
+
+--------------------------------------------------------------------------------
+4. MODELO DE DATOS (AUTORES Y LIBROS)
+--------------------------------------------------------------------------------
+
+4.1. Generación de modelos, migraciones y controladores:
+    php artisan make:model Autor -mcr
+    php artisan make:model Libro -mcr
+
+4.2. Migración de autor (database/migrations/2026_12_02_074609_create_autors_table.php):
+    Tabla 'autor':
+      - id: $table->id();
+      - nombre: $table->string('nombre', 100);
+      - apellidos: $table->string('apellidos', 150);
+      - nacionalidad: $table->string('nacionalidad', 60)->nullable();
+      - fecha_nacimiento: $table->date('fecha_nacimiento')->nullable();
+      - índice único compuesto: $table->unique(['nombre', 'apellidos']);
+      - timestamps()
+
+4.3. Migración de libro (database/migrations/2026_12_02_074610_create_libros_table.php):
+    Tabla 'libro':
+      - id: $table->id();
+      - autor_id: $table->foreignId('autor_id')->constrained('autor')->onDelete('restrict');
+      - titulo: $table->string('titulo', 200);
+      - isbn: $table->string('isbn', 13)->unique();
+      - anio_publicacion: $table->unsignedSmallInteger('anio_publicacion');
+      - paginas: $table->unsignedSmallInteger('paginas')->nullable();
+      - sinopsis: $table->text('sinopsis')->nullable();
+      - timestamps()
+
+4.4. Modelos y relaciones:
+    - app/Models/Autor.php:
+      * protected $table = 'autor';
+      * #[Fillable(['nombre', 'apellidos', 'nacionalidad', 'fecha_nacimiento'])]
+      * casts(): ['fecha_nacimiento' => 'date']
+      * libros(): HasMany -> $this->hasMany(Libro::class, 'autor_id')
+    - app/Models/Libro.php:
+      * protected $table = 'libro';
+      * #[Fillable(['autor_id', 'titulo', 'isbn', 'anio_publicacion', 'paginas', 'sinopsis'])]
+      * autor(): BelongsTo -> $this->belongsTo(Autor::class, 'autor_id')
+
+4.5. Ejecución de migraciones y seeders:
+    php artisan migrate:fresh --seed
+
+--------------------------------------------------------------------------------
+5. MIDDLEWARE, RUTAS Y CONTROLADORES
+--------------------------------------------------------------------------------
+
+5.1. Middleware de administrador:
+    php artisan make:middleware AdminMiddleware
+
+    En app/Http/Middleware/AdminMiddleware.php:
+      Si ! $request->user() || $request->user()->role !== 'admin', responde con:
+        abort(403, 'Acceso denegado. Solo el administrador puede acceder a esta sección.');
+
+    Registro del alias 'admin' en bootstrap/app.php:
+      $middleware->alias([
+          'admin' => AdminMiddleware::class,
+      ]);
+
+5.2. Rutas (routes/web.php):
+    - GET  /      -> MainController@index  (name: index, público)
+    - Auth::routes(['register' => false, 'reset' => false, 'verify' => false]);
+      (crea login y logout, desactivando registro, recuperación y verificación)
+    - GET  /home  -> HomeController@index  (name: home, middleware auth)
+    - Grupo con middleware ['auth', 'admin']:
+      * GET  /admin -> AdminController@index (name: admin.index)
+      * Route::resource('autor', AutorController::class)->only(['index', 'create', 'store']);
+      * Route::resource('libro', LibroController::class)->only(['index', 'create', 'store']);
+
+5.3. Controladores:
+    php artisan make:controller MainController
+    php artisan make:controller AdminController
+
+    - MainController: index() -> vista main.index.
+    - HomeController: index() (con middleware auth en __construct) -> vista home.
+    - AdminController: index() -> calcula $totalAutores = Autor::count() y
+      $totalLibros = Libro::count() y devuelve vista admin.index.
+    - AutorController (solo index, create, store):
+      * index(): Autor::orderBy('apellidos')->orderBy('nombre')->get()
+      * create(): vista autor.create
+      * store(): valida nombre (required|string|max:100), apellidos
+        (required|string|max:150 + Rule::unique('autor') por nombre+apellidos),
+        nacionalidad (nullable|string|max:60), fecha_nacimiento
+        (nullable|date|before:today), con mensajes en español.
+        Guarda con Autor::create($validated) dentro de try/catch
+        (QueryException y Throwable) y redirige a autor.index con 'success'
+        (o vuelve con input y 'error' si falla).
+    - LibroController (solo index, create, store):
+      * index(): Libro::with('autor')->orderBy('titulo')->get()
+      * create(): carga $autores ordenados por apellidos y nombre -> vista libro.create
+      * store(): valida autor_id (required|integer|exists:autor,id), titulo
+        (required|string|max:200), isbn (required|string|regex:/^(\d{10}|\d{13})$/|unique:libro,isbn),
+        anio_publicacion (required|integer|min:1000|max:<año_actual>),
+        paginas (nullable|integer|min:1|max:65535), sinopsis
+        (nullable|string|max:2000), con mensajes en español.
+        Guarda con Libro::create($validated) dentro de try/catch
+        (QueryException y Throwable) y redirige a libro.index con 'success'
+        (o vuelve con input y 'error' si falla).
+
+    Nota: No se implementaron edit, update, destroy, búsqueda, filtros,
+    paginación, registro de lectores, catálogo público, seeders de libros/autores
+    ni API, según lo indicado para la Fase 1.
+
+--------------------------------------------------------------------------------
+6. VISTAS BLADE
+--------------------------------------------------------------------------------
+
+- resources/views/partials/alerts.blade.php:
+  Muestra alertas Bootstrap para session('success'), session('error') y
+  session('status').
+- resources/views/layouts/app.blade.php:
+  Incluye Bootstrap 5.3.3 CDN, barra de navegación con Inicio y (si el usuario
+  autenticado tiene role === 'admin') Panel, Autores y Libros; además de
+  Iniciar sesión o nombre + Cerrar sesión (POST logout). Incluye @include('partials.alerts').
+- resources/views/main/index.blade.php:
+  Portada pública con enlace a login o al panel si ya inició sesión como admin.
+- resources/views/home.blade.php:
+  Vista del usuario autenticado con enlace al panel si es admin.
+- resources/views/admin/index.blade.php:
+  Panel con contadores de autores y libros y accesos a listados y altas.
+- resources/views/autor/index.blade.php y autor/create.blade.php:
+  Tabla ordenada de autores y formulario de alta con old() y @error.
+- resources/views/libro/index.blade.php y libro/create.blade.php:
+  Tabla ordenada de libros (mostrando autor) y formulario de alta con desplegable
+  de autores, old() y @error; si no hay autores registrados, muestra un aviso y
+  enlace a route('autor.create').
+
+--------------------------------------------------------------------------------
+7. DOCUMENTACIÓN, TESTS, PERMISOS Y VERIFICACIÓN
+--------------------------------------------------------------------------------
+
+7.1. Documentación:
+    Se redactó /var/www/html/laraveles/biblioteca/README.md con requisitos,
+    pasos de instalación y credenciales de administrador (sin contraseña real).
+
+7.2. Tests automatizados:
+    Se creó tests/Feature/BibliotecaTest.php cubriendo:
+      - Acceso público a / y /login, y ausencia de rutas desactivadas.
+      - Redirección a /login para invitados y respuesta 403 para usuarios no admin.
+      - Redirección del admin a /admin tras login y visualización de contadores.
+      - Alta de autores y rechazo de duplicados (nombre + apellidos) o fechas futuras.
+      - Aviso en /libro/create sin autores, validación de ISBN/año/páginas y alta correcta.
+
+    Ejecución:
+      php artisan test   -> 7 passed (47 assertions).
+
+7.3. Permisos y limpieza de cachés para Apache:
+    sudo chown -R ubuntu:www-data /var/www/html/laraveles/biblioteca
+    sudo chmod -R 775 /var/www/html/laraveles/biblioteca/storage \
+                      /var/www/html/laraveles/biblioteca/bootstrap/cache
+    php artisan optimize:clear
+
+7.4. Comprobaciones finales:
+    - php artisan route:list: 17 rutas activas conforme a la Fase 1.
+    - MySQL: tablas autor, libro y users verificadas; único usuario creado:
+      admin@biblioteca.local (role = admin).
+    - Peticiones HTTP sobre Apache:
+      * GET https://localhost/laraveles/biblioteca/public/         -> 200 OK
+      * GET https://localhost/laraveles/biblioteca/public/login    -> 200 OK
+      * GET https://localhost/laraveles/biblioteca/public/admin    -> 302 a /login
+      * GET https://localhost/laraveles/biblioteca/public/register -> 404 Not Found
+================================================================================
